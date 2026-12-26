@@ -204,3 +204,13 @@ thats the description of what we need to do. keep it. tell me if you have any qu
   free roll": raid warning (raid / party chat without lead or assist) "<item> - nobody listed it: /roll if you want it",
   also with announcements off. It records nothing and tracks no rolls: the master looter reads chat and uses Give to...
   No saved data or message format changed. 375 checks.
+- v1.0.3 (built 2026-12-26, not released yet): owner: "if my list unlocks after a phase, keep the items I got so nothing
+  gets rebalanced. put the items as gray (the ones I got). also when the officer gets the new list, send also a changelog".
+  Items already got stay in their slot in My lists: gray, "(got it)", no arrows, drag or remove; other items move around
+  them (`W.KeepSlots`, slots kept in `lists[phase].pins` until sent; an Undo frees the item). The officer adding someone
+  back does the same against the lists they last had in the phase, so an older client or another PC can't drop them.
+  Changes: every officer's client compares the new lists with the ones it last saw in the phase (`db.prev`): removed,
+  added, moved, shifted; in the Officer log and behind a Changes button in the Raiders tab. Phase only: lists stay
+  secret before it. An officer who never had the old lists sees no changes. Fixed: "Waiting to be added" rows had no X, so
+  lists couldn't be released during a phase; clearing there also lets the raider send again (AUTH) without asking.
+  Unwon items can still be reordered freely. No message format changed (PROTO 7). 403 checks.

@@ -3,6 +3,7 @@
 --   officers also keep db.requests (name -> asked at) and db.auth (name -> authorized at)
 local W = WLG
 local H = W.handlers
+local unpack = unpack or table.unpack   -- WoW's Lua 5.1 has the global; the test harness runs a newer Lua
 
 local function now() return W.Now() end
 local function redraw() if W.RequestRedraw then W.RequestRedraw() end end
@@ -124,6 +125,12 @@ function W.AdoptPhase(p, from)
             if p.rev < mine.rev then return false end
         elseif not earlier(p, mine) then
             return false
+        end
+    end
+    -- lists that changed or left while we were away: keep the old ones for the list of changes
+    if mine and mine.pid == p.pid then
+        for name, r in pairs(mine.recs) do
+            if not p.recs[name] or p.recs[name].t ~= r.t then W.KeepPrev(r) end
         end
     end
     p.raids, p.awards = p.raids or {}, p.awards or {}
@@ -316,12 +323,113 @@ H.AUTH = function(data, from)
     if name then W.HandleAuth(name, tonumber(t), from) end
 end
 
+-- Officers keep the lists someone last had in this phase when they leave it (db.prev), to show what the new ones change
+-- and to hold the items they already got in their slots. Never used before the phase: lists are secret until then.
+function W.KeepPrev(r)
+    local p = W.Phase()
+    if not p or W.MyRole() ~= "officer" then return end
+    local db = odb()
+    db.prev = db.prev or {}
+    db.prev[r.name] = { pid = p.pid, t = r.t, spec = r.spec, ms = { unpack(r.ms) }, os = { unpack(r.os) } }
+end
+local function prevOf(name)
+    local p, prev = W.Phase(), odb().prev
+    local r = prev and prev[name]
+    if p and r and r.pid == p.pid then return r end
+end
+
+-- a submission as it goes into the phase: items they already got are back in their old slots, whatever was sent
+function W.ListsForPhase(r)
+    local out = { ms = { unpack(r.ms) }, os = { unpack(r.os) } }
+    local prev, homes = prevOf(r.name), {}
+    if prev then
+        for _, k in ipairs({ "ms", "os" }) do
+            for i, id in ipairs(prev[k]) do if W.GotItem(id, r.name) then homes[id] = { k = k, i = i } end end
+        end
+        if next(homes) then W.KeepSlots(out, homes) end
+    end
+    return out
+end
+
+-- which of these numbers are in the longest rising run (those items kept their order; the others were moved)
+local function risingRun(seq)
+    local len, from, best = {}, {}, nil
+    for i = 1, #seq do
+        len[i] = 1
+        for j = 1, i - 1 do
+            if seq[j] < seq[i] and len[j] + 1 > len[i] then len[i] = len[j] + 1; from[i] = j end
+        end
+        if not best or len[i] > len[best] then best = i end
+    end
+    local keep = {}
+    while best do keep[best] = true; best = from[best] end
+    return keep
+end
+
+-- what someone changed since the lists they had in this phase: a list of lines (empty: nothing), or nil when there's
+-- nothing to compare
+local LISTS = { ms = "main spec", os = "off spec" }
+function W.ListChanges(name)
+    local p, old = W.Phase(), prevOf(name)
+    local r = p and (p.recs[name] or odb().subs[name])
+    if not old or not r or r.t == old.t then return nil end
+    local new = W.ListsForPhase({ name = name, ms = r.ms, os = r.os })
+    local was, is = {}, {}
+    for _, k in ipairs({ "ms", "os" }) do
+        for i, id in ipairs(old[k]) do was[id] = { k = k, i = i } end
+        for i, id in ipairs(new[k]) do is[id] = { k = k, i = i } end
+    end
+    local function nm(id) return W.items[id] and W.items[id].name or ("item " .. id) end
+    local lines, moved, up, down = {}, {}, 0, 0
+    if (old.spec or "") ~= (r.spec or "") then lines[1] = string.format("Spec: %s -> %s", old.spec or "?", r.spec or "?") end
+    for _, k in ipairs({ "ms", "os" }) do
+        for i, id in ipairs(old[k]) do
+            if not is[id] then lines[#lines + 1] = string.format("|cffff6060Removed|r %s (was %s #%d)", nm(id), LISTS[k], i) end
+        end
+    end
+    for _, k in ipairs({ "ms", "os" }) do
+        local both, seq = {}, {}
+        for i, id in ipairs(new[k]) do
+            local o = was[id]
+            if not o then lines[#lines + 1] = string.format("|cff40ff40Added|r %s (%s #%d)", nm(id), LISTS[k], i)
+            elseif o.k ~= k then
+                moved[#moved + 1] = string.format("|cffffd100Moved|r %s: %s #%d -> %s #%d", nm(id), LISTS[o.k], o.i, LISTS[k], i)
+            elseif not W.GotItem(id, name) then both[#both + 1] = id; seq[#seq + 1] = o.i end
+        end
+        local kept = risingRun(seq)
+        for n, id in ipairs(both) do
+            local a, b = was[id].i, is[id].i
+            if a ~= b then
+                if not kept[n] then moved[#moved + 1] = string.format("|cffffd100Moved|r %s: %s #%d -> #%d", nm(id), LISTS[k], a, b)
+                elseif b < a then up = up + 1 else down = down + 1 end
+            end
+        end
+    end
+    for _, l in ipairs(moved) do lines[#lines + 1] = l end
+    if up + down > 0 then
+        lines[#lines + 1] = string.format("|cff9d9d9dBecause of that, other items shifted: %d up, %d down|r", up, down)
+    end
+    return lines
+end
+
+-- officer log: what the new lists change (the log shows the newest line first, so it's written bottom up)
+local LOG_LINES = 15
+function W.LogChanges(name)
+    local lines = W.ListChanges(name)
+    if not lines then return end
+    if #lines == 0 then W.OLog(name .. " sent the same lists as before.") return end
+    if #lines > LOG_LINES then W.OLog(string.format("      ... and %d more: see Changes in the Raiders tab", #lines - LOG_LINES)) end
+    for i = math.min(#lines, LOG_LINES), 1, -1 do W.OLog("      " .. lines[i]) end
+    W.OLog("|cffffff00" .. name .. " changed their lists:|r")
+end
+
 -- officer: put a late submission into the phase with chosen starting points
 function W.AddToPhase(name, start)
     local p = W.Phase()
     local r = W.ODB().subs[name]
     if W.MyRole() ~= "officer" or not p or not r or p.recs[name] then return false end
-    local rec = { name = r.name, display = r.display, class = r.class, spec = r.spec, t = r.t, ms = r.ms, os = r.os,
+    local lists = W.ListsForPhase(r)
+    local rec = { name = r.name, display = r.display, class = r.class, spec = r.spec, t = r.t, ms = lists.ms, os = lists.os,
         start = math.max(1, math.min(W.MAX_SCORE, start or W.StartOf(name))) }
     W.ApplyPhaseAdd(rec, p.rev + 1, W.myName)
     W.Send("PADD", p.pid .. "^" .. p.rev .. "^" .. encodePRec(rec), "GUILD")
@@ -331,7 +439,9 @@ end
 function W.ApplyPhaseAdd(rec, rev, by)
     local p = W.Phase()
     if not p then return end
-    local isNew = not p.recs[rec.name]
+    local ex = p.recs[rec.name]
+    local isNew = not ex
+    if ex and ex.t ~= rec.t then W.KeepPrev(ex) end
     p.recs[rec.name] = rec
     p.rev = math.max(p.rev, rev)
     W.InvalidateRankings()
@@ -362,6 +472,7 @@ function W.ApplyPhaseDel(name, rev, by)
     local p = W.Phase()
     if not p then return end
     local r = p.recs[name]
+    if r then W.KeepPrev(r) end
     p.recs[name] = nil
     p.rev = math.max(p.rev, rev)
     W.InvalidateRankings()

@@ -380,7 +380,7 @@ local function drawLeft()
     for _, b in ipairs(WLG_DATA.bosses) do
         local avail = {}
         for _, it in ipairs(b.items) do
-            if not W.ListOf(it.id) then
+            if not W.ListOf(it.id) and not W.GotItem(it.id) then
                 if not W.CanUse(it, W.class) then hidden = hidden + 1
                 elseif matches(it, needle) then avail[#avail + 1] = it end
             end
@@ -511,7 +511,8 @@ drag:SetScript("OnUpdate", function(self, elapsed)
     local lit = other or self.list
     if lit == "ms" then right.tabMS:LockHighlight(); right.tabOS:UnlockHighlight()
     else right.tabOS:LockHighlight(); right.tabMS:UnlockHighlight() end
-    if not to or to == self.from then mark:Hide() return end
+    -- an item you got holds its place: nothing can be dropped there
+    if not to or to == self.from or W.GotItem(W.me[self.list][to]) then mark:Hide() return end
     local r = right.rows[to]
     mark:ClearAllPoints()
     if to < self.from then
@@ -523,7 +524,7 @@ drag:SetScript("OnUpdate", function(self, elapsed)
 end)
 
 local function startDrag(r)
-    if not r.item then return end
+    if not r.item or W.GotItem(r.item.id) then return end
     GameTooltip:Hide()
     drag.from, drag.id, drag.list, drag.row = r.index, r.item.id, W.activeList, r
     local name, _, hex, icon = itemInfo(r.item)
@@ -582,7 +583,11 @@ local function rightRow(i)
     r.hit:SetScript("OnEnter", function(self)
         if drag:IsShown() then return end
         showItemTooltip(self, r.item)
-        GameTooltip:AddLine("Drag it up or down to reorder; drop it on the other list's tab to move it there.", 0.5, 0.8, 1, true)
+        if W.GotItem(r.item.id) then
+            GameTooltip:AddLine("You already got this. It keeps its place, so the items below it keep their points.", 0.6, 0.6, 0.6, true)
+        else
+            GameTooltip:AddLine("Drag it up or down to reorder; drop it on the other list's tab to move it there.", 0.5, 0.8, 1, true)
+        end
         GameTooltip:Show()
     end)
     r.hit:SetScript("OnLeave", hideTooltip)
@@ -624,11 +629,16 @@ local function drawRight()
         r.pos:SetText("#" .. i)
         r.score:SetText(tostring(W.ScoreAt(i)))
         r.icon:SetTexture(icon)
-        r.name:SetText("|c" .. hex .. name .. "|r")
+        -- items you already got: gray, and they stay where they are
+        local got = W.GotItem(id)
+        r.name:SetText(got and ("|cff808080" .. name .. " (got it)|r") or ("|c" .. hex .. name .. "|r"))
+        if got then r.score:SetText("|cff808080" .. W.ScoreAt(i) .. "|r") end
+        r.icon:SetDesaturated(got)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", 0, -2 - (i - 1) * (ROW_H + 2))
-        if i == 1 then r.up:Disable() else r.up:Enable() end
-        if i == #list then r.down:Disable() else r.down:Enable() end
+        if W.MoveTarget(key, i, -1) then r.up:Enable() else r.up:Disable() end
+        if W.MoveTarget(key, i, 1) then r.down:Enable() else r.down:Disable() end
+        r.del:SetShown(not got)
         r:Show()
     end
     for i = #list + 1, #right.rows do right.rows[i]:Hide() end

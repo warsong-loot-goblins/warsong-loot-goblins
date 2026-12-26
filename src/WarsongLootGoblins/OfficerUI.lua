@@ -59,7 +59,7 @@ if StaticPopupDialogs then
         timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
     }
     StaticPopupDialogs["WLG_PDEL"] = {
-        text = "Remove %s from the phase?\n\nTheir lists disappear from every ranking.",
+        text = "Remove %s from the phase?\n\nTheir lists disappear from every ranking. They move to \"Waiting to be added\": clear them there to let them change their lists.",
         button1 = "Remove", button2 = "Cancel",
         OnAccept = function(self, data) W.RemoveFromPhase(data) end,
         timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
@@ -137,6 +137,23 @@ local function subRow(i)
         if r.mode == "request" then W.Authorize(r.key)
         elseif r.mode == "waiting" then W.AddToPhase(r.key, W.StartOf(r.key)) end
     end)
+    -- what they changed since the lists they had in the phase
+    r.chg = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+    r.chg:SetSize(90, 20)
+    r.chg:SetScript("OnEnter", function(self)
+        local lines = W.ListChanges(r.key) or {}
+        local text = {}
+        for i = 1, math.min(#lines, 30) do text[i] = lines[i] end
+        if #lines > 30 then text[#text + 1] = "... and " .. (#lines - 30) .. " more" end
+        U.textTooltip(self, "What " .. r.display .. " changed", (#lines == 0 and "Nothing: the same lists as before." or table.concat(text, "\n")) ..
+            "\n\n|cff9d9d9dCompared with the lists they had in the phase before. Click to print it in your chat (only you see it).|r")
+    end)
+    r.chg:SetScript("OnLeave", U.hideTooltip)
+    r.chg:SetScript("OnClick", function()
+        local lines = W.ListChanges(r.key) or {}
+        W.Print(r.display .. (#lines == 0 and " changed nothing." or " changed their lists:"))
+        for _, l in ipairs(lines) do W.Print(l) end
+    end)
     r.dd = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
     r.dd:SetSize(110, 20)
     r.dd:SetPoint("RIGHT", r.btn, "LEFT", -6, 0)
@@ -184,7 +201,14 @@ local function drawSubs()
         r.mode, r.key, r.display = mode, key, display
         r.name:SetText("|c" .. U.classHex(class) .. display .. "|r" .. (extra or ""))
         r.when:SetText(when and fmtTime(when) or "")
-        r.del:SetShown(mode == "sub" or mode == "phase")
+        r.del:SetShown(mode ~= "request")
+        local changes = (mode == "waiting" or mode == "phase") and W.ListChanges(key) or nil
+        r.chg:SetShown(changes ~= nil)
+        if changes then
+            r.chg:SetText("Changes")
+            r.chg:ClearAllPoints()
+            r.chg:SetPoint("RIGHT", mode == "waiting" and r.dd or r.when, "LEFT", mode == "waiting" and -6 or -10, 0)
+        end
         r.btn:SetShown(mode == "request" or mode == "waiting")
         r.dd:SetShown(mode == "waiting" or mode == "sub")
         r.dd:ClearAllPoints()

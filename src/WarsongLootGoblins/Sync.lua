@@ -429,6 +429,7 @@ function W.SendLists()
     if not ok then W.Print(why) return false end
     local t = now()
     W.me.submitted = { t = t, state = "pending" }
+    W.ForgetPins()
     local payload = W.MyPayload(t)
     for _, o in ipairs(W.OnlineOfficers()) do W.Send("SUB", payload, "WHISPER", o) end
     C_Timer.After(30, function()
@@ -487,6 +488,7 @@ H.SUB = function(data, from)
         if W.ApplyRecord(r) then
             W.OLog(string.format("%s submitted (main spec %d, off spec %d)%s.", r.display, #r.ms, #r.os,
                 p and " after the phase started: waiting to be added" or ""))
+            W.LogChanges(from)
         end
     end
     W.Send("ST", statusFor(from), "WHISPER", from)
@@ -598,6 +600,9 @@ function W.ClearSubmission(name)
     local t = now()
     W.HandleClear(name, t, W.myName)
     W.Send("CLR", name .. "~" .. t, "GUILD")
+    -- during a phase, releasing someone's lists also lets them send new ones: they don't have to ask to join again
+    local p = W.Phase and W.Phase()
+    if p and not p.recs[name] then W.Authorize(name) end
 end
 
 ---------------------------------------------------------------------------
@@ -703,6 +708,7 @@ function W.ApplyContent(cid, t, by)
         wipe(db.subs); wipe(db.clears); wipe(db.starts)
         if db.requests then wipe(db.requests) end
         if db.auth then wipe(db.auth) end
+        if db.prev then wipe(db.prev) end
         if W.db.phase and W.db.phase.cid ~= cid then W.db.phase = nil; db.state.phase = "LOCK" end
         W.status.auth, W.status.asked = false, false
         W.UseContent(cid)

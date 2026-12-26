@@ -46,7 +46,7 @@ deploy.ps1                copy src into the game's AddOns folder and verify hash
 
 ```powershell
 pip install -r tools/requirements.txt
-python tools/harness.py src/WarsongLootGoblins      # must end with "0 failures" (375 checks)
+python tools/harness.py src/WarsongLootGoblins      # must end with "0 failures" (403 checks)
 python tools/gen_data.py tools/items.txt src/WarsongLootGoblins/Data.lua   # after editing items.txt
 .\deploy.ps1                                         # copy into Interface\AddOns (path: -AddOns, deploy.local.txt or default)
 ```
@@ -114,6 +114,9 @@ Scores are stored APART and only added up for display: list points `base = start
 phase's bonus per raid in hundredths (default 10 = 0.1; officers change it in Options, PSET). UI always shows the total.
 START RAID counts only raid team members (raider or raid leader ranks) in the group. Main spec always beats off spec.
 Awarded players leave that item's ranking; others keep their scores.
+Releasing lists during a phase: Remove from the phase, then Clear on the waiting row (also sends AUTH). Items already got
+keep their slot (`W.GotItem`, `W.KeepSlots`; the officer's `W.ListsForPhase` enforces it), and officers see what changed
+(`W.ListChanges`, against `db.prev`, kept locally by each officer). Before a phase, never show list contents or changes.
 
 ### Wire protocol (PROTO 7)
 

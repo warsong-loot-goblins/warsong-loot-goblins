@@ -647,6 +647,85 @@ check(R.W.Phase().recs["Late Comer"] is None and not any(e.name == "Late Comer" 
 O2.online = True; O2.login(); refresh_rosters(); advance(12)
 check(O2.W.Phase() is not None and O2.W.Phase().rev == O1.W.Phase().rev and O2.W.Phase().recs["Late Comer"] is None, "late officer caught up with phase incl. removal")
 
+# released lists: items already got keep their slot (gray), the officers see what changed
+clients.clear()
+O1 = clients["O1"] = Client("Selwyn", "Marsh", "PALADIN", "Officer", 1)
+O2 = clients["O2"] = Client("Mira", "Dell", "PRIEST", "Officer", 1)
+R  = clients["R"]  = Client("Dorran", "Emberfist", "SHAMAN", "Raid", 3)
+for c in (O1, O2, R): c.login()
+refresh_rosters(); advance(8)
+me = "Dorran Emberfist"
+a, b, c3, d, e, new = [it.id for it in lst(R.W["items"]) if R.W.InContent(it.id) and R.W.CanUse(it, "SHAMAN")][:6]
+for i in (a, b, c3, d): R.W.Add("ms", i)
+R.W.Add("os", e)
+R.W.SendLists(); advance(5)
+O1.W.StartPhase(); advance(8)
+def score(c, item): return [x.sc for x in lst(c.W.Rankings("ms")[item]) if x.name == me]
+O1.W.RecordAward(b, me, True); advance(4)
+check(R.W.GotItem(b) and not R.W.GotItem(a) and score(O2, c3) == [4800], "got #2; #3 is worth 48")
+def row(c, mode): return [r for r in lst(c.W.frame.subsView.rows) if r.__shown and r.mode == mode]
+O1.slash(""); O1.W.view = "subs"; O1.W.Redraw()
+check(not row(O1, "phase")[0].chg.__shown, "no Changes button before anything changed")
+O1.W.RemoveFromPhase(me); advance(4); O1.W.Redraw()
+w = row(O1, "waiting")[0]
+check(w["del"].__shown and not w.chg.__shown, "a waiting raider can be cleared; same lists: no Changes button")
+w["del"].Click(w["del"])
+check(O1.g.LASTPOPUP.which == "WLG_CLEAR", "X on a waiting row asks to clear the submission")
+O1.W.ClearSubmission(me); advance(4)
+check(R.W.me.submitted is None and R.W.status.auth and O2.W.ODB().auth[me] is not None, "released during a phase: unlocked and allowed to send, without asking")
+R.slash(""); R.W.Redraw()
+rr = R.W.frame.right.rows
+check(R.W.frame.right.__shown and "got it" in rr[2].name.__text and "808080" in rr[2].name.__text and not rr[2]["del"].__shown
+      and not rr[2]["up"].__enabled and not rr[2]["down"].__enabled, "the item I got is gray, no arrows, no remove")
+check("got it" not in rr[1].name.__text and rr[1]["del"].__shown and rr[1]["down"].__enabled and not rr[1]["up"].__enabled, "other rows as usual")
+R.W.frame.right.startDrag(rr[2])
+check(not R.W.frame.right.drag.__shown, "can't drag it")
+hover_all(R, "released lists")
+check(not R.W.Remove(b) and not R.W.Move("ms", 2, 1) and not R.W.MoveTo("ms", 2, 4) and not R.W.MoveTo("ms", 1, 2)
+      and not R.W.MoveToList(b, "os") and lst(R.W.me.ms) == [a, b, c3, d], "it can't be removed or moved")
+R.W.Move("ms", 3, -1)
+check(lst(R.W.me.ms) == [c3, b, a, d], "arrows jump over it")
+R.W.MoveTo("ms", 4, 1)
+check(lst(R.W.me.ms) == [d, b, c3, a], "a drag flows around it")
+R.W.MoveTo("ms", 1, 4); R.W.Move("ms", 1, 1)
+check(lst(R.W.me.ms) == [a, b, c3, d], "back to the first order")
+for i in (a, c3, d): R.W.Remove(i)
+check(lst(R.W.me.ms) == [b], "alone in the list")
+for i in (a, c3, d): R.W.Add("ms", i)
+check(lst(R.W.me.ms) == [a, b, c3, d], "and back in its slot once there are items above it")
+# undo while editing frees it, the award again holds it
+aw = lst(O1.W.Phase().awards)[0].id
+O1.W.UndoAward(aw); advance(4)
+check(R.W.Remove(b) and lst(R.W.me.ms) == [a, c3, d], "award undone: an ordinary item again")
+R.W.Add("ms", b); R.W.MoveTo("ms", 4, 2)
+O1.W.RecordAward(b, me, True); advance(4)
+# changes: c3 out, new in at the end, d to the top, e to main spec
+R.W.Remove(c3); R.W.Add("ms", new); R.W.MoveTo("ms", 3, 1); R.W.MoveToList(e, "ms")
+check(lst(R.W.me.ms) == [d, b, a, new, e], "edited around the got item")
+R.W.SendLists(); advance(5)
+nm = lambda i: R.W["items"][i].name
+for c in (O1, O2):
+    ch = lst(c.W.ListChanges(me)); txt = "\n".join(ch)
+    check(len(ch) == 5 and f"Removed|r {nm(c3)} (was main spec #3)" in txt and f"Added|r {nm(new)} (main spec #4)" in txt
+          and f"{nm(e)}: off spec #1 -> main spec #5" in txt and nm(b) not in txt and "Moved|r" in txt, c.name + ": list of changes " + txt)
+    log = [x.text for x in lst(c.W.ODB().olog)]
+    check("changed their lists" in log[0] and log[1].strip() == ch[0] and "submitted" in log[6], c.name + ": changes in the officer log, in order")
+O1.W.Redraw(); w = row(O1, "waiting")[0]
+check(w.chg.__shown, "Changes button on the waiting row")
+hover_all(O1, "changes"); w.chg.Click(w.chg)
+check(any(nm(c3) in x for x in O1.prints()), "click prints the changes")
+O1.W.AddToPhase(me, 50); advance(5)
+check(all(score(c, d) == [5000] and score(c, a) == [4800] and score(c, b) == [] for c in (O1, O2, R)), "back in the phase: the got item still takes slot 2")
+O1.W.Redraw()
+check(row(O1, "phase")[0].chg.__shown and len(lst(O1.W.ListChanges(me))) == 5, "changes stay visible once added")
+# a client that drops the got item (other PC, older version): the officer's side puts it back
+O2.W.RemoveFromPhase(me); advance(4); O2.W.ClearSubmission(me); advance(4)
+R.lua.execute(f"WLG.char.lists[WLG.contentId].ms = {{ {d}, {a} }}; WLG.char.lists[WLG.contentId].os = {{}}; WLG.UseContent(WLG.contentId)")
+R.W.SendLists(); advance(5); O2.W.AddToPhase(me, 50); advance(5)
+check(lst(R.W.Phase().recs[me].ms) == [d, b, a] and score(R, a) == [4800], "a missing got item is put back in its slot")
+errs = [x for x in sum((c.prints() for c in clients.values()), []) if "error" in x]
+check(not errs, "no errors printed (released lists): " + "; ".join(errs[:3]))
+
 # two officers start at nearly the same time: everyone keeps the earlier one
 clients.clear()
 A1 = clients["A1"] = Client("Alpha", "One", "WARRIOR", "Officer", 1)

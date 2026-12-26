@@ -2,7 +2,7 @@
 local ADDON = ...
 WLG = WLG or {}
 local W = WLG
-W.VERSION = "1.0.2"
+W.VERSION = "1.0.3"
 W.MAX_SCORE = 50
 
 -- this client exposes item info under C_Item; the old globals may be missing
@@ -314,41 +314,85 @@ function W.ListOf(id)
     end
 end
 
-function W.Add(listKey, id)
-    if not W.InContent(id) or W.ListOf(id) then return false end
-    table.insert(W.me[listKey], id)
+-- Items I already got this phase stay in my lists, in their slot: they can't be moved or removed, so changing a list
+-- after an officer releases it never lifts the items below them.
+function W.GotItem(id, name)
+    local p = W.Phase and W.Phase()
+    local won = p and p.won and p.won[id]
+    return (won and won[name or W.myName]) and true or false
+end
+
+-- put items back in their slots: homes = { item id -> { k = "ms"/"os", i = position } }. The other items keep their
+-- order around them; with too few items above a slot, its item goes right after them.
+function W.KeepSlots(lists, homes)
+    for _, k in ipairs({ "ms", "os" }) do
+        local l = lists[k]
+        for i = #l, 1, -1 do if homes[l[i]] then table.remove(l, i) end end
+        local back = {}
+        for id, h in pairs(homes) do if h.k == k then back[#back + 1] = { id = id, i = h.i } end end
+        table.sort(back, function(a, b) return a.i < b.i end)
+        for _, b in ipairs(back) do table.insert(l, math.min(b.i, #l + 1), b.id) end
+    end
+end
+
+-- every change to my lists goes through here. The slots are remembered (lists[phase].pins) until the lists are sent,
+-- so removing an item above a got one and adding another puts it back where it was.
+local function edit(fn)
+    local L = W.char.lists[W.contentId]
+    local pins = L.pins or {}
+    for id in pairs(pins) do if not W.GotItem(id) or not W.ListOf(id) then pins[id] = nil end end
+    for _, k in ipairs({ "ms", "os" }) do
+        for i, id in ipairs(W.me[k]) do if not pins[id] and W.GotItem(id) then pins[id] = { k = k, i = i } end end
+    end
+    fn()
+    if next(pins) then W.KeepSlots(W.me, pins); L.pins = pins else L.pins = nil end
     return true
+end
+function W.ForgetPins() W.char.lists[W.contentId].pins = nil end
+
+function W.Add(listKey, id)
+    if not W.InContent(id) or W.ListOf(id) or W.GotItem(id) then return false end
+    return edit(function() table.insert(W.me[listKey], id) end)
 end
 
 function W.Remove(id)
     local k, i = W.ListOf(id)
-    if k then table.remove(W.me[k], i) return true end
-    return false
+    if not k or W.GotItem(id) then return false end
+    return edit(function() table.remove(W.me[k], i) end)
+end
+
+-- where an arrow takes the item at i: the next place that isn't held by an item I got (nil: nowhere)
+function W.MoveTarget(listKey, i, delta)
+    local l = W.me[listKey]
+    if not l[i] or W.GotItem(l[i]) then return nil end
+    local j = i + delta
+    while l[j] and W.GotItem(l[j]) do j = j + delta end
+    return l[j] and j or nil
 end
 
 function W.Move(listKey, i, delta)
     local l = W.me[listKey]
-    local j = i + delta
-    if i < 1 or i > #l or j < 1 or j > #l then return false end
-    l[i], l[j] = l[j], l[i]
-    return true
+    local j = W.MoveTarget(listKey, i, delta)
+    if not j then return false end
+    return edit(function() l[i], l[j] = l[j], l[i] end)
 end
 
 -- drag and drop: the item at from takes position to
 function W.MoveTo(listKey, from, to)
     local l = W.me[listKey]
     if from < 1 or from > #l or to < 1 or to > #l or from == to then return false end
-    table.insert(l, to, table.remove(l, from))
-    return true
+    if W.GotItem(l[from]) or W.GotItem(l[to]) then return false end
+    return edit(function() table.insert(l, to, table.remove(l, from)) end)
 end
 
 -- to the end of the other list
 function W.MoveToList(id, listKey)
-    local k = W.ListOf(id)
-    if not k or k == listKey or not W.me[listKey] then return false end
-    W.Remove(id)
-    table.insert(W.me[listKey], id)
-    return true
+    local k, i = W.ListOf(id)
+    if not k or k == listKey or not W.me[listKey] or W.GotItem(id) then return false end
+    return edit(function()
+        table.remove(W.me[k], i)
+        table.insert(W.me[listKey], id)
+    end)
 end
 
 function W.ScoreAt(pos) return W.MAX_SCORE - (pos - 1) end
